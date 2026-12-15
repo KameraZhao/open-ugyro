@@ -1,0 +1,12 @@
+[package]
+name = "open-ugyro"
+version = "2.0.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Open uGyro v2 (UGYRO-2): zero-dependency ultrasonic 48 kHz PCM audio-channel IMU telemetry parser & CLI for Gyroflow and external recorders"
+readme = "README.md"
+repository = "https://github.com/KameraZhao/open-ugyro"
+keywords = ["gyroflow", "imu", "telemetry", "ofdm", "stabilization"]
+categories = ["multimedia::audio", "multimedia::video", "parser-implementations"]
+
+[dependencies]
