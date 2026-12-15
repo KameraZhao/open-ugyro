@@ -2,6 +2,8 @@
 
 **Open, self-describing ultrasonic IMU telemetry carried inside standard 48 kHz LPCM audio channels.**
 
+**English** | [简体中文](README.zh-CN.md)
+
 [![CI](https://github.com/KameraZhao/open-ugyro/actions/workflows/ci.yml/badge.svg)](https://github.com/KameraZhao/open-ugyro/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 
@@ -178,6 +180,19 @@ cc -O2 -std=c99 -Wall -Wextra -Werror -Iinclude examples/c_tx_wav_demo.c -o /tmp
 /tmp/c_tx_wav_demo mono /tmp/ugyro_mono.wav
 ./target/release/open-ugyro /tmp/ugyro_mono.wav --gcsv /tmp/ugyro_mono.gcsv --json
 ```
+
+---
+
+## AI-Assisted Deployment & Integration Prompts
+
+Because `open-ugyro` is self-contained with zero external dependencies, AI coding assistants (Claude Code, Codex, Cursor, etc.) can deploy or integrate it directly. Copy and customize one of the prompts below (Chinese prompt templates are available in [`README.zh-CN.md`](README.zh-CN.md)):
+
+- **Local CLI & Batch `.gcsv` Exporter**:
+  > Clone `https://github.com/KameraZhao/open-ugyro`, run `cargo test --release` and `cargo build --release`, install `open-ugyro` into my PATH, and write a batch script that scans a directory of `.MOV`/`.MP4`/`.WAV` clips and generates matching Gyroflow `.gcsv` sidecars while silently skipping non-uGyro files.
+- **ESP32 / RP2040 / STM32 Hot-Shoe IMU Transmitter**:
+  > Read `SPEC.md`, `include/open_ugyro_tx.h`, and `examples/esp32_i2s_sketch.c`. Build a `[ESP-IDF / PlatformIO / Pico SDK]` firmware for `[MCU]` + `[IMU]` + `[I2S DAC]` transmitting Open uGyro v2 `[Stereo 0xA7 @ 200 Hz / Mono 0xA9 on Right channel]`. Reuse `include/open_ugyro_tx.h` verbatim (do not reimplement OFDM/CRC), and verify a recorded 48 kHz `.wav` achieves 100% CRC-16 pass rate with `./target/release/open-ugyro`.
+- **Integrate into Gyroflow (`telemetry-parser`) or Custom Pipeline**:
+  > Read `SPEC.md` and `src/ugyro.rs`. Integrate `open-ugyro` into `[target repo]`, preserving the two-phase ~3s streaming probe (< 4 MiB RAM on non-uGyro files), strict 48 kHz sample-rate validation, `cancel_flag`, and `progress_cb`, mapping `UGyroDescriptor` fields (`model`, `orientation`, `readout_ms`, `av_offset_s`) into the target telemetry schema.
 
 ---
 
