@@ -1,12 +1,13 @@
 /*
  * examples/c_tx_wav_demo.c — Host C99 Demo & Cross-Language Interop Generator
  *
- * SPDX-License-Identifier: MIT OR Apache-2.0
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  *
  * Compiles with zero external libraries (not even -lm!):
  *   cc -O2 -std=c99 -Wall -Wextra -Werror -Iinclude examples/c_tx_wav_demo.c -o c_tx_wav_demo
  *   ./c_tx_wav_demo stereo out_stereo.wav
  *   ./c_tx_wav_demo mono   out_mono.wav
+ *   ./c_tx_wav_demo stress out_stress.wav  (0 dBFS clipping + 20-23 kHz ultrasonic interference)
  */
 #define OPEN_UGYRO_TX_IMPLEMENTATION
 #include "open_ugyro_tx.h"
@@ -55,12 +56,13 @@ static int16_t synth_tone(uint32_t n, uint32_t period, int32_t amp) {
 
 int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "Usage: %s <stereo|mono> <output.wav>\n", argv[0]);
+        fprintf(stderr, "Usage: %s <stereo|mono|stress> <output.wav>\n", argv[0]);
         return 1;
     }
     int is_mono = (strcmp(argv[1], "mono") == 0);
-    if (!is_mono && strcmp(argv[1], "stereo") != 0) {
-        fprintf(stderr, "Mode must be 'stereo' or 'mono'\n");
+    int is_stress = (strcmp(argv[1], "stress") == 0);
+    if (!is_mono && !is_stress && strcmp(argv[1], "stereo") != 0) {
+        fprintf(stderr, "Mode must be 'stereo', 'mono', or 'stress'\n");
         return 1;
     }
 
@@ -96,8 +98,18 @@ int main(int argc, char **argv) {
     for (uint32_t pg = 0; pg < n_pages; ++pg) {
         uint32_t base_idx = lead_in + pg * UGYRO_PAGE_N;
         for (uint32_t n = 0; n < UGYRO_PAGE_N; ++n) {
-            page_lr[n * 2u]      = synth_tone(base_idx + n, 96u, 8000);
-            page_lr[n * 2u + 1u] = synth_tone(base_idx + n, 64u, 7500);
+            uint32_t idx = base_idx + n;
+            if (is_stress) {
+                /* Extreme stress: L = 0 dBFS hard-clipped 1 kHz square wave;
+                 * R = 0 dBFS 20 kHz + 22 kHz ultrasonic carrier interference (pure Q15 LUT, no <math.h>) */
+                page_lr[n * 2u] = ((idx % 48u) < 24u) ? 32767 : -32768;
+                int32_t u20 = (int32_t)UGYRO_COS48_Q15[(idx * 20u) % 48u];
+                int32_t u22 = (int32_t)UGYRO_COS48_Q15[(idx * 22u) % 48u];
+                page_lr[n * 2u + 1u] = (int16_t)((u20 + u22) / 2);
+            } else {
+                page_lr[n * 2u]      = synth_tone(idx, 96u, 8000);
+                page_lr[n * 2u + 1u] = synth_tone(idx, 64u, 7500);
+            }
         }
 
         if (!is_mono) {
@@ -130,6 +142,7 @@ int main(int argc, char **argv) {
 
     fclose(f);
     printf("Wrote %s Open uGyro v2 WAV: %s (%u frames, %u pages)\n",
-           is_mono ? "Mono (0xA9)" : "Stereo (0xA7)", argv[2], total_frames, n_pages);
+           is_mono ? "Mono (0xA9)" : (is_stress ? "Stereo Stress (0xA7)" : "Stereo (0xA7)"),
+           argv[2], total_frames, n_pages);
     return 0;
 }

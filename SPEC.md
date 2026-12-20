@@ -1,7 +1,7 @@
 # Open uGyro v2 (`UGYRO-2`) — Open Audio-Channel IMU Telemetry Specification
 
 **Status**: Stable v2.0 (Backwards-compatible with legacy `0xA6` streams)  
-**License**: MIT OR Apache-2.0  
+**License**: MIT + NO CLAUDE License (MITNC-1.0) (`LicenseRef-MITNC-1.0`)  
 **Target Consumers**: Gyroflow (`AdrianEddy/telemetry-parser`), NLE stabilization plugins, external HDMI/SDI recorders (Atomos / Blackmagic), camera firmware, and DIY hot-shoe IMU transmitters (ESP32 / RP2040 / STM32).
 
 ---
@@ -13,7 +13,7 @@ External HDMI/SDI recorders (e.g., Atomos Ninja V/Shogun, Blackmagic Video Assis
 **Open uGyro v2** defines a self-describing, inaudible ultrasonic digital telemetry modulation carried inside standard 48 kHz PCM audio channels:
 
 - **Completely self-describing**: Carries camera/device model, IMU sample rate, exact scale factor, 3-axis orientation, rolling-shutter readout time, and A/V latency offset in a 32-byte rotating sideband descriptor — zero hardcoded device tables required in decoders.
-- **Ultra-quiet & audio-safe**: 4-subcarrier raised-cosine-windowed CP-OFDM QPSK placed strictly in the **20–23 kHz** ultrasonic band at **-68.9 dBFS RMS** (`amp16 = 8`, `<16 kHz` audible leakage `-97.7 dBFS`), preceded by a 5-tap halfband LPF that clears high-frequency voice harmonics without degrading audible speech/scratch audio. Decoders remain 100% compatible with legacy `-54.2 dBFS` rectangular-window transmitters.
+- **Ultra-quiet & audio-safe**: 4-subcarrier raised-cosine-windowed CP-OFDM QPSK placed strictly in the **20–23 kHz** ultrasonic band at **-68.9 dBFS RMS** (`amp16 = 8`, `<16 kHz` audible leakage `-97.7 dBFS`), preceded by a continuous **31-tap 14 kHz Kaiser brickwall LPF** (`-75..-96 dB` stopband across 20–23 kHz, `-1.72 dB` Gibbs headroom) plus `±32700` digital peak clamping so 20–23 kHz stays exclusively reserved for gyro telemetry even under `0 dBFS` clipping or strong ultrasonic ambient noise. Decoders remain 100% compatible with legacy 5-tap LPF and `-54.2 dBFS` rectangular-window transmitters.
 - **Sub-millisecond drift-free clock lock**: Monotonic hardware IMU sequence numbers are locked via linear regression to the exact 48 kHz audio sample position (< 1 ms residual over multi-hour takes).
 - **Zero-copy fast parsing**: Readers seek only audio chunks (`stco`/`co64`) and skip multi-gigabyte video `mdat` payloads completely.
 
@@ -30,7 +30,7 @@ External HDMI/SDI recorders (e.g., Atomos Ninja V/Shogun, Blackmagic Video Assis
 | Symbol Length (`SYM_N`) | `64` samples | `1.333 ms` per OFDM symbol, carries **1 byte** (4 bins × 2 bits) |
 | Page Length (`PAGE_N`) | `1024` samples (`16` symbols) | `21.333 ms` per page (`46.875 pages/sec`) |
 | Nominal Level | `-68.9 dBFS` RMS | Peak ≈ `31 / 32768` (`-60.5 dBFS`), 8-sample symmetric raised-cosine edge taper (`<16 kHz` leakage `-97.7 dBFS`) |
-| TX Anti-Interference | 5-tap zero-phase halfband LPF | `y[n] = (16x[n] + 9(x[n-1]+x[n+1]) - (x[n-3]+x[n+3]) + 16) >> 5` |
+| TX Anti-Interference | 31-tap 14 kHz Kaiser brickwall LPF + peak clamp | `fc=14 kHz`, `β=7.0`, `gain=0.82` (`-1.72 dB` Gibbs headroom); `0..10 kHz` `0.0 dB`, `12 kHz` `-0.57 dB`, `20..23 kHz` `-75..-96 dB`; clamps filtered audio to `±32700` before adding OFDM (backward-compatible with legacy 5-tap halfband LPF) |
 
 ### 2.1 Bit-to-Subcarrier Mapping (1 byte per 64-sample symbol)
 

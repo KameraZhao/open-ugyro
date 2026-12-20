@@ -1,13 +1,15 @@
 /*
  * open_ugyro_tx.h — Open uGyro v2 (UGYRO-2) Zero-Dependency Single-Header C99 Transmitter
  *
- * SPDX-License-Identifier: MIT OR Apache-2.0
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  *
  * Designed for embedded MCUs (ESP32, RP2040, STM32) and camera firmware:
  *   - 100% pure integer C99 (no <math.h>, no FPU required, freestanding-friendly)
  *   - 4 KiB precomputed nibble LUT (lut_lo[16][64] + lut_hi[16][64])
  *   - Supports Stereo 0xA7 (up to 6 samples/page, ~250 Hz) and Mono 0xA9 (1 sample/page, 46.875 Hz)
- *   - Built-in 5-tap zero-phase halfband LPF for audible-safe mixing into live scratch audio
+ *   - Built-in continuous 31-tap 14 kHz Kaiser brickwall LPF (-75..-96 dB across 20-23 kHz,
+ *     -1.72 dB Gibbs headroom) + digital peak safety clamp so 20-23 kHz stays exclusively reserved
+ *     for gyro telemetry even under 0 dBFS clipping or strong ultrasonic ambient noise
  *
  * Usage:
  *   In ONE .c/.cpp translation unit:
@@ -54,10 +56,14 @@ typedef struct {
 } ugyro_sample_i16_t;
 
 typedef struct {
-    int16_t lut_lo[16][UGYRO_SYM_N];
-    int16_t lut_hi[16][UGYRO_SYM_N];
-    uint8_t desc[32];
-    uint8_t pg_seq;
+    int16_t  lut_lo[16][UGYRO_SYM_N];
+    int16_t  lut_hi[16][UGYRO_SYM_N];
+    uint8_t  desc[32];
+    uint8_t  pg_seq;
+    uint8_t  lpf_primed;       /* 0 = unprimed; 1 = continuous 31-tap FIR ring primed */
+    int16_t  audio_clip_limit; /* +/- limit before adding OFDM (default 32700 for amp16=8) */
+    uint32_t lpf_wpos;         /* 0..31 circular delay-line write index */
+    int16_t  lpf_ring[2][32];  /* continuous 31-tap causal brickwall FIR state (L, R) */
 } ugyro_tx_t;
 
 /* CRC helpers (exact spec polynomials) */
@@ -93,6 +99,9 @@ void ugyro_tx_init(
     int16_t av_offset_100us
 );
 
+/* Reset the continuous 31-tap brickwall LPF delay line (call when starting a new recording/clip). */
+void ugyro_tx_reset_lpf(ugyro_tx_t *tx);
+
 /* Build a 26-byte Open uGyro v2 Stereo packet (0xA7) for 1..6 samples and advance tx->pg_seq. */
 void ugyro_tx_pack_stereo(
     ugyro_tx_t *tx,
@@ -112,11 +121,12 @@ void ugyro_tx_pack_mono(
 
 /*
  * Modulate one Stereo 0xA7 page into an interleaved stereo 16-bit PCM buffer (`pcm_lr[2048]`).
- *   apply_lpf != 0 : Mixes into existing live scratch audio with the 5-tap halfband LPF (audible-safe).
+ *   apply_lpf != 0 : Runs continuous 31-tap 14 kHz brickwall LPF + peak headroom clamp across all
+ *                    1024 frames (clearing 20-23 kHz by 75-96 dB), then mixes OFDM into sym 2..15.
  *   apply_lpf == 0 : Writes pure ultrasonic waveform into sym 2..15 (zeroing sym 0..1 guard window).
  */
 void ugyro_tx_modulate_stereo_i16(
-    const ugyro_tx_t *tx,
+    ugyro_tx_t *tx,
     const uint8_t pkt[26],
     int16_t pcm_lr[UGYRO_PAGE_N * 2u],
     int apply_lpf
@@ -128,7 +138,7 @@ void ugyro_tx_modulate_stereo_i16(
  *   stride = 2, ch_offset = 1 : Right channel of interleaved stereo `pcm[2048]` (leaving Left untouched for mic/LTC).
  */
 void ugyro_tx_modulate_mono_i16(
-    const ugyro_tx_t *tx,
+    ugyro_tx_t *tx,
     const uint8_t pkt[13],
     int16_t *pcm,
     size_t stride,
@@ -161,6 +171,23 @@ static const int16_t UGYRO_COS48_Q15[48] = {
 static const uint16_t UGYRO_WIN8_Q15[8] = {
     315u, 2761u, 7281u, 13187u, 19580u, 25486u, 30006u, 32452u
 };
+
+/*
+ * 31-tap symmetric Kaiser brickwall LPF (fs=48 kHz, fc=14.0 kHz, beta=7.0, gain=0.82 / -1.72 dB).
+ *   Passband (relative to DC): 0..10 kHz +0.00 dB, 12 kHz -0.57 dB, 13 kHz -2.28 dB.
+ *   Stopband (absolute): 18 kHz -78.6 dB, 20 kHz -96.0 dB, 21 kHz -74.6 dB, 22 kHz -85.4 dB, 23 kHz -94.5 dB.
+ *   DC sum = 26870 (0.82 * 32768) prevents Gibbs overshoot clipping even on 0 dBFS square waves.
+ */
+static const int16_t UGYRO_LPF31_HALF[16] = {
+    15676, 8143, -2018, -1769, 1465, 306, -832, 150,
+      344, -186,   -84,    98,    0, -28,    6,   2
+};
+
+static inline int32_t ugyro_clamp_audio(int32_t v, int32_t lim) {
+    if (v > lim) return lim;
+    if (v < -lim) return -lim;
+    return v;
+}
 
 static inline int16_t ugyro_sat16(int32_t v) {
     if (v > 32767) return 32767;
@@ -290,6 +317,30 @@ void ugyro_tx_init(
     }
     tx->desc[31] = ugyro_crc8_smbus(tx->desc, 31u);
     tx->pg_seq = 0u;
+
+    /* 3. Compute safe filtered-audio headroom limit for the configured amp16 */
+    int32_t max_lo = 0, max_hi = 0;
+    for (uint32_t nib = 0u; nib < 16u; ++nib) {
+        for (uint32_t n = 0u; n < UGYRO_SYM_N; ++n) {
+            int32_t vlo = tx->lut_lo[nib][n]; if (vlo < 0) vlo = -vlo;
+            int32_t vhi = tx->lut_hi[nib][n]; if (vhi < 0) vhi = -vhi;
+            if (vlo > max_lo) max_lo = vlo;
+            if (vhi > max_hi) max_hi = vhi;
+        }
+    }
+    int32_t margin = max_lo + max_hi + 36;
+    if (margin < 67) margin = 67; /* default amp16=8 -> +/-32700 limit (+/-67 LSB headroom) */
+    tx->audio_clip_limit = (margin < 32000) ? (int16_t)(32767 - margin) : 767;
+    ugyro_tx_reset_lpf(tx);
+}
+
+void ugyro_tx_reset_lpf(ugyro_tx_t *tx) {
+    tx->lpf_primed = 0u;
+    tx->lpf_wpos = 0u;
+    for (uint32_t i = 0u; i < 32u; ++i) {
+        tx->lpf_ring[0][i] = 0;
+        tx->lpf_ring[1][i] = 0;
+    }
 }
 
 void ugyro_tx_pack_stereo(
@@ -375,12 +426,13 @@ void ugyro_tx_pack_mono(
 }
 
 void ugyro_tx_modulate_stereo_i16(
-    const ugyro_tx_t *tx,
+    ugyro_tx_t *tx,
     const uint8_t pkt[26],
     int16_t pcm_lr[UGYRO_PAGE_N * 2u],
     int apply_lpf
 ) {
     if (!apply_lpf) {
+        tx->lpf_primed = 0u;
         for (uint32_t i = 0; i < 128u * 2u; ++i) pcm_lr[i] = 0;
         for (uint32_t sym = 2u; sym < 16u; ++sym) {
             uint8_t bL = (sym == 2u) ? UGYRO_PILOT_STEREO_L : pkt[sym - 3u];
@@ -399,8 +451,38 @@ void ugyro_tx_modulate_stereo_i16(
         return;
     }
 
-    int32_t l3 = pcm_lr[125u * 2u], l2 = pcm_lr[126u * 2u], l1 = pcm_lr[127u * 2u];
-    int32_t r3 = pcm_lr[125u * 2u + 1u], r2 = pcm_lr[126u * 2u + 1u], r1 = pcm_lr[127u * 2u + 1u];
+    int32_t lim = (tx->audio_clip_limit > 0) ? (int32_t)tx->audio_clip_limit : 32700;
+    uint32_t wpos = tx->lpf_wpos & 31u;
+    if (!tx->lpf_primed) {
+        int16_t initL = pcm_lr[0];
+        int16_t initR = pcm_lr[1];
+        for (uint32_t i = 0u; i < 32u; ++i) {
+            tx->lpf_ring[0][i] = initL;
+            tx->lpf_ring[1][i] = initR;
+        }
+        wpos = 0u;
+        tx->lpf_primed = 1u;
+    }
+
+    /* Filter guard window sym 0..1 cleanly so RX 33-tap HPF sees zero ultrasonic leakage at page boundaries */
+    for (uint32_t n = 0u; n < 128u; ++n) {
+        tx->lpf_ring[0][wpos] = pcm_lr[n * 2u];
+        tx->lpf_ring[1][wpos] = pcm_lr[n * 2u + 1u];
+        uint32_t cidx = (wpos - 15u) & 31u;
+        int32_t accL = (int32_t)UGYRO_LPF31_HALF[0] * (int32_t)tx->lpf_ring[0][cidx];
+        int32_t accR = (int32_t)UGYRO_LPF31_HALF[0] * (int32_t)tx->lpf_ring[1][cidx];
+        for (uint32_t j = 1u; j < 16u; ++j) {
+            int32_t h = (int32_t)UGYRO_LPF31_HALF[j];
+            if (h == 0) continue;
+            uint32_t im = (cidx - j) & 31u;
+            uint32_t ip = (cidx + j) & 31u;
+            accL += h * ((int32_t)tx->lpf_ring[0][im] + (int32_t)tx->lpf_ring[0][ip]);
+            accR += h * ((int32_t)tx->lpf_ring[1][im] + (int32_t)tx->lpf_ring[1][ip]);
+        }
+        wpos = (wpos + 1u) & 31u;
+        pcm_lr[n * 2u]      = (int16_t)ugyro_clamp_audio((accL + 16384) >> 15, lim);
+        pcm_lr[n * 2u + 1u] = (int16_t)ugyro_clamp_audio((accR + 16384) >> 15, lim);
+    }
 
     for (uint32_t sym = 2u; sym < 16u; ++sym) {
         uint8_t bL = (sym == 2u) ? UGYRO_PILOT_STEREO_L : pkt[sym - 3u];
@@ -412,31 +494,34 @@ void ugyro_tx_modulate_stereo_i16(
 
         uint32_t base_n = sym << 6;
         for (uint32_t k = 0; k < UGYRO_SYM_N; ++k) {
-            uint32_t n  = base_n + k;
-            uint32_t n1 = (n + 1u < UGYRO_PAGE_N) ? (n + 1u) : (UGYRO_PAGE_N - 1u);
-            uint32_t n3 = (n + 3u < UGYRO_PAGE_N) ? (n + 3u) : (UGYRO_PAGE_N - 1u);
+            uint32_t n = base_n + k;
+            tx->lpf_ring[0][wpos] = pcm_lr[n * 2u];
+            tx->lpf_ring[1][wpos] = pcm_lr[n * 2u + 1u];
+            uint32_t cidx = (wpos - 15u) & 31u;
+            int32_t accL = (int32_t)UGYRO_LPF31_HALF[0] * (int32_t)tx->lpf_ring[0][cidx];
+            int32_t accR = (int32_t)UGYRO_LPF31_HALF[0] * (int32_t)tx->lpf_ring[1][cidx];
+            for (uint32_t j = 1u; j < 16u; ++j) {
+                int32_t h = (int32_t)UGYRO_LPF31_HALF[j];
+                if (h == 0) continue;
+                uint32_t im = (cidx - j) & 31u;
+                uint32_t ip = (cidx + j) & 31u;
+                accL += h * ((int32_t)tx->lpf_ring[0][im] + (int32_t)tx->lpf_ring[0][ip]);
+                accR += h * ((int32_t)tx->lpf_ring[1][im] + (int32_t)tx->lpf_ring[1][ip]);
+            }
+            wpos = (wpos + 1u) & 31u;
 
-            int32_t cL  = pcm_lr[n * 2u];
-            int32_t cR  = pcm_lr[n * 2u + 1u];
-            int32_t xL1 = pcm_lr[n1 * 2u];
-            int32_t xR1 = pcm_lr[n1 * 2u + 1u];
-            int32_t xL3 = pcm_lr[n3 * 2u];
-            int32_t xR3 = pcm_lr[n3 * 2u + 1u];
-
-            int32_t yL = ((cL << 4) + ((l1 + xL1) * 9) - (l3 + xL3) + 16) >> 5;
-            int32_t yR = ((cR << 4) + ((r1 + xR1) * 9) - (r3 + xR3) + 16) >> 5;
+            int32_t yL = ugyro_clamp_audio((accL + 16384) >> 15, lim);
+            int32_t yR = ugyro_clamp_audio((accR + 16384) >> 15, lim);
 
             pcm_lr[n * 2u]      = ugyro_sat16(yL + (int32_t)ll0[k] + (int32_t)ll1[k]);
             pcm_lr[n * 2u + 1u] = ugyro_sat16(yR + (int32_t)rl0[k] + (int32_t)rl1[k]);
-
-            l3 = l2; l2 = l1; l1 = cL;
-            r3 = r2; r2 = r1; r1 = cR;
         }
     }
+    tx->lpf_wpos = wpos;
 }
 
 void ugyro_tx_modulate_mono_i16(
-    const ugyro_tx_t *tx,
+    ugyro_tx_t *tx,
     const uint8_t pkt[13],
     int16_t *pcm,
     size_t stride,
@@ -444,6 +529,7 @@ void ugyro_tx_modulate_mono_i16(
     int apply_lpf
 ) {
     if (!apply_lpf) {
+        tx->lpf_primed = 0u;
         for (size_t n = 0; n < 128u; ++n) pcm[n * stride + ch_offset] = 0;
         for (uint32_t sym = 2u; sym < 16u; ++sym) {
             uint8_t b = (sym == 2u) ? UGYRO_PILOT_MONO : pkt[sym - 3u];
@@ -457,9 +543,29 @@ void ugyro_tx_modulate_mono_i16(
         return;
     }
 
-    int32_t p3 = pcm[125u * stride + ch_offset];
-    int32_t p2 = pcm[126u * stride + ch_offset];
-    int32_t p1 = pcm[127u * stride + ch_offset];
+    int32_t lim = (tx->audio_clip_limit > 0) ? (int32_t)tx->audio_clip_limit : 32700;
+    uint32_t wpos = tx->lpf_wpos & 31u;
+    if (!tx->lpf_primed) {
+        int16_t init0 = pcm[ch_offset];
+        for (uint32_t i = 0u; i < 32u; ++i) tx->lpf_ring[0][i] = init0;
+        wpos = 0u;
+        tx->lpf_primed = 1u;
+    }
+
+    for (size_t n = 0u; n < 128u; ++n) {
+        tx->lpf_ring[0][wpos] = pcm[n * stride + ch_offset];
+        uint32_t cidx = (wpos - 15u) & 31u;
+        int32_t acc = (int32_t)UGYRO_LPF31_HALF[0] * (int32_t)tx->lpf_ring[0][cidx];
+        for (uint32_t j = 1u; j < 16u; ++j) {
+            int32_t h = (int32_t)UGYRO_LPF31_HALF[j];
+            if (h == 0) continue;
+            uint32_t im = (cidx - j) & 31u;
+            uint32_t ip = (cidx + j) & 31u;
+            acc += h * ((int32_t)tx->lpf_ring[0][im] + (int32_t)tx->lpf_ring[0][ip]);
+        }
+        wpos = (wpos + 1u) & 31u;
+        pcm[n * stride + ch_offset] = (int16_t)ugyro_clamp_audio((acc + 16384) >> 15, lim);
+    }
 
     for (uint32_t sym = 2u; sym < 16u; ++sym) {
         uint8_t b = (sym == 2u) ? UGYRO_PILOT_MONO : pkt[sym - 3u];
@@ -467,19 +573,24 @@ void ugyro_tx_modulate_mono_i16(
         const int16_t *l1 = tx->lut_hi[b >> 4];
         size_t base_n = (size_t)sym << 6;
         for (size_t k = 0; k < UGYRO_SYM_N; ++k) {
-            size_t n  = base_n + k;
-            size_t n1 = (n + 1u < UGYRO_PAGE_N) ? (n + 1u) : (UGYRO_PAGE_N - 1u);
-            size_t n3 = (n + 3u < UGYRO_PAGE_N) ? (n + 3u) : (UGYRO_PAGE_N - 1u);
+            size_t n = base_n + k;
+            tx->lpf_ring[0][wpos] = pcm[n * stride + ch_offset];
+            uint32_t cidx = (wpos - 15u) & 31u;
+            int32_t acc = (int32_t)UGYRO_LPF31_HALF[0] * (int32_t)tx->lpf_ring[0][cidx];
+            for (uint32_t j = 1u; j < 16u; ++j) {
+                int32_t h = (int32_t)UGYRO_LPF31_HALF[j];
+                if (h == 0) continue;
+                uint32_t im = (cidx - j) & 31u;
+                uint32_t ip = (cidx + j) & 31u;
+                acc += h * ((int32_t)tx->lpf_ring[0][im] + (int32_t)tx->lpf_ring[0][ip]);
+            }
+            wpos = (wpos + 1u) & 31u;
 
-            int32_t c  = pcm[n * stride + ch_offset];
-            int32_t x1 = pcm[n1 * stride + ch_offset];
-            int32_t x3 = pcm[n3 * stride + ch_offset];
-            int32_t y  = ((c << 4) + ((p1 + x1) * 9) - (p3 + x3) + 16) >> 5;
-
+            int32_t y = ugyro_clamp_audio((acc + 16384) >> 15, lim);
             pcm[n * stride + ch_offset] = ugyro_sat16(y + (int32_t)l0[k] + (int32_t)l1[k]);
-            p3 = p2; p2 = p1; p1 = c;
         }
     }
+    tx->lpf_wpos = wpos;
 }
 
 #endif /* OPEN_UGYRO_TX_IMPLEMENTATION */

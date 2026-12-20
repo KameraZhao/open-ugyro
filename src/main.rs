@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 use open_ugyro::ugyro::{self, DecodeResult};
 use std::env;
 use std::f64::consts::PI;

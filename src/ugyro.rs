@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 // Open uGyro v2 (`UGYRO-2`) / S1H-UGYRO v1.1 pure-Rust streaming decoder (zero external crates).
 // Specification: SPEC.md
 

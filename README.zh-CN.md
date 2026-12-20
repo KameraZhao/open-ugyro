@@ -5,7 +5,7 @@
 [English](README.md) | **简体中文**
 
 [![CI](https://github.com/KameraZhao/open-ugyro/actions/workflows/ci.yml/badge.svg)](https://github.com/KameraZhao/open-ugyro/actions/workflows/ci.yml)
-[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
+[![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-blue.svg)](LICENSE)
 
 外录机（如 Atomos Ninja V/Shogun、Blackmagic Video Assist）与许多不支持原厂陀螺仪元数据的相机，无法在 `.MOV`/`.MP4` 中写入私有 IMU 轨道（例如 Sony `rtmd`），但几乎所有相机和外录机都会同步录制**与视频帧锁相的未压缩 48 kHz LPCM 音频**。
 
@@ -16,7 +16,7 @@
 ## 核心特性
 
 - **完全自描述（32B `UG2` 描述符）**：音轨内自动循环携带机型名、IMU 采样率、灵敏度 `LSB/(deg/s)`、Gyroflow 三字符轴向（`orientation`）、果冻读出时间（`readout_ms`）与静态音画延迟偏移（`av_offset`）——解码器无需硬编码机型表。
-- **人耳不可闻且保护现场人声**：20–23 kHz 频段电平仅 `-68.9 dBFS` RMS（`<16 kHz` 可闻带旁瓣泄露 `-97.7 dBFS`），发射端内置 5-tap 零相位半带低通滤波器，可在同一对声道安全叠加现场参考音。
+- **人耳不可闻且独占 20–23 kHz 超声波段**：20–23 kHz 频段电平仅 `-68.9 dBFS` RMS（`<16 kHz` 可闻带旁瓣泄露 `-97.7 dBFS`），发射端内置连续 31-tap 14 kHz Kaiser 砖墙低通滤波器（20–23 kHz 深度抑制 `-75..-96 dB`，内置 `-1.72 dB` 防 Gibbs 削波余量）与 `±32700` 峰值安全区钳位，即便现场出现 `0 dBFS` 爆音削波或强超声波干扰，陀螺仪频段依然被永久清空独占。
 - **支持立体声（`0xA7`）与单声道（`0xA9`）**：
   - **立体声 `0xA7`**：每页最多打包 6 个采样（最高 ~250 Hz 三轴陀螺仪）。
   - **单声道 `0xA9`**：每页 1 个采样（`46.875 Hz`），仅占用单个声道——3.5 mm TRS 线可做到「左声道录 LTC 时码或人声、右声道录陀螺仪」。
@@ -42,8 +42,7 @@ open-ugyro/
 ├── examples/
 │   ├── c_tx_wav_demo.c        # 主机 C99 示例（生成 Stereo/Mono WAV 用于 C<->Rust 互测）
 │   └── esp32_i2s_sketch.c     # ESP32 / RP2040 I2S DMA 实时发射参考骨架
-├── LICENSE-MIT
-└── LICENSE-APACHE
+└── LICENSE                    # MIT + NO CLAUDE 协议 (MITNC-1.0)
 ```
 
 ---
@@ -136,7 +135,7 @@ cc -O2 -std=c99 -Wall -Wextra -Werror -Iinclude examples/c_tx_wav_demo.c -o /tmp
 
 ## 如何用 AI 编程助手部署与集成（提示词建议）
 
-本仓库文档自包含且零外部依赖，非常适合直接交给 **Claude Code、Codex、Cursor、Antigravity、T3 Code** 等 AI 编程助手自动部署或二次开发。建议按你的使用场景直接复制下面对应的提示词（替换方括号 `[...]` 中的实际参数即可）：
+本仓库文档自包含且零外部依赖，非常适合直接交给 **Codex、Cursor、Antigravity、T3 Code** 等 AI 编程助手自动部署或二次开发。建议按你的使用场景直接复制下面对应的提示词（替换方括号 `[...]` 中的实际参数即可）：
 
 ### 场景 1：摄影师 / 后期用户 — 本机一键部署 CLI 与批量转 `.gcsv`
 
@@ -193,7 +192,7 @@ cc -O2 -std=c99 -Wall -Wextra -Werror -Iinclude examples/c_tx_wav_demo.c -o /tmp
 ## 协议规范与开源许可
 
 - 详细物理层公式、数据包字节布局、CRC 多项式与线性回归时钟锁定算法见 [`SPEC.md`](SPEC.md)。
-- 本项目采用 **[MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE)** 双重开源许可，可自由任选其一使用。
+- 本项目采用 **[MIT + NO CLAUDE 协议 (MITNC-1.0)](LICENSE)**（`SPDX-License-Identifier: LicenseRef-MITNC-1.0`）。
 
 ## 联系方式
 

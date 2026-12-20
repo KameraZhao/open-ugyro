@@ -1,7 +1,7 @@
 /*
  * examples/esp32_i2s_sketch.c — Reference Real-Time I2S DMA Integration for ESP32 / RP2040 / STM32
  *
- * SPDX-License-Identifier: MIT OR Apache-2.0
+ * SPDX-License-Identifier: LicenseRef-MITNC-1.0
  *
  * Shows the minimal real-time pipeline for a DIY hot-shoe IMU transmitter (e.g. ICM-42688-P / BMI270
  * + PCM5102A / ES8388 I2S DAC -> camera 3.5 mm stereo mic input @ 48 kHz LPCM).

@@ -5,7 +5,7 @@
 **English** | [简体中文](README.zh-CN.md)
 
 [![CI](https://github.com/KameraZhao/open-ugyro/actions/workflows/ci.yml/badge.svg)](https://github.com/KameraZhao/open-ugyro/actions/workflows/ci.yml)
-[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
+[![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-blue.svg)](LICENSE)
 
 External HDMI/SDI recorders (Atomos Ninja V/Shogun, Blackmagic Video Assist) and legacy cameras do not record proprietary IMU metadata tracks into `.MOV`/`.MP4` files, yet virtually all of them record frame-locked uncompressed **48 kHz LPCM audio**.
 
@@ -14,7 +14,7 @@ External HDMI/SDI recorders (Atomos Ninja V/Shogun, Blackmagic Video Assist) and
 ## Key Features
 
 - **Completely self-describing (`UG2` 32B descriptor)**: Carries device model, sample rate, LSB/(deg/s) scale, 3-char Gyroflow orientation, rolling shutter readout time, and static A/V offset — zero hardcoded camera tables.
-- **Audio-safe & inaudible**: 20–23 kHz band at `-68.9 dBFS` RMS (`<16 kHz` audible leakage `-97.7 dBFS`), paired with a 5-tap zero-phase halfband LPF so live scratch audio/voice survives cleanly on the same channels.
+- **Audio-safe & inaudible**: 20–23 kHz band at `-68.9 dBFS` RMS (`<16 kHz` audible leakage `-97.7 dBFS`), paired with a continuous 31-tap 14 kHz Kaiser brickwall LPF (`-75..-96 dB` across 20–23 kHz, `-1.72 dB` Gibbs headroom) and `±32700` digital peak headroom clamp so live scratch audio survives cleanly while 20–23 kHz remains exclusively reserved for gyro telemetry even under `0 dBFS` clipping or strong ultrasonic interference.
 - **Stereo (`0xA7`) & Mono (`0xA9`)**:
   - **Stereo `0xA7`**: Up to 6 samples/page (~250 Hz 3-axis gyro) across L+R.
   - **Mono `0xA9`**: 1 sample/page (`46.875 Hz`) on a single channel — leave the other channel for LTC timecode or scratch mic on a 3.5 mm TRS cable.
@@ -38,8 +38,7 @@ open-ugyro/
 ├── examples/
 │   ├── c_tx_wav_demo.c        # Host C99 WAV generator for C <-> Rust interop verification
 │   └── esp32_i2s_sketch.c     # ESP32 / RP2040 I2S DMA real-time integration skeleton
-├── LICENSE-MIT
-└── LICENSE-APACHE
+└── LICENSE                    # MIT + NO CLAUDE License (MITNC-1.0)
 ```
 
 ---
@@ -185,7 +184,7 @@ cc -O2 -std=c99 -Wall -Wextra -Werror -Iinclude examples/c_tx_wav_demo.c -o /tmp
 
 ## AI-Assisted Deployment & Integration Prompts
 
-Because `open-ugyro` is self-contained with zero external dependencies, AI coding assistants (Claude Code, Codex, Cursor, etc.) can deploy or integrate it directly. Copy and customize one of the prompts below (Chinese prompt templates are available in [`README.zh-CN.md`](README.zh-CN.md)):
+Because `open-ugyro` is self-contained with zero external dependencies, AI coding assistants (Codex, Cursor, etc.) can deploy or integrate it directly. Copy and customize one of the prompts below (Chinese prompt templates are available in [`README.zh-CN.md`](README.zh-CN.md)):
 
 - **Local CLI & Batch `.gcsv` Exporter**:
   > Clone `https://github.com/KameraZhao/open-ugyro`, run `cargo test --release` and `cargo build --release`, install `open-ugyro` into my PATH, and write a batch script that scans a directory of `.MOV`/`.MP4`/`.WAV` clips and generates matching Gyroflow `.gcsv` sidecars while silently skipping non-uGyro files.
@@ -202,7 +201,7 @@ See [`SPEC.md`](SPEC.md) for the complete physical layer, packet layouts (`0xA7`
 
 ## License
 
-Dual-licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+Licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (`SPDX-License-Identifier: LicenseRef-MITNC-1.0`).
 
 ## Contact
 
